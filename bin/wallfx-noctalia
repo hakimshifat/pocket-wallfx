@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$HOME/.local/share/wallfx"
+engine="$HOME/.local/bin/wallfx"
+if (( $# != 4 )); then
+    printf 'Usage: wallfx-noctalia OUTPUT OLD_IMAGE NEW_IMAGE DURATION_MS\n' >&2
+    exit 2
+fi
+output=$1 old=$2 new=$3 duration=$4
+[[ -r "$old" && -r "$new" && -n "${XDG_RUNTIME_DIR:-}" ]] || exit 1
+if [[ -x "$root/runtime/usr/bin/quickshell" ]]; then
+    renderer="$root/runtime/usr/bin/quickshell"
+    export QML_IMPORT_PATH="$root/runtime/usr/lib64/qt6/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+    export LD_LIBRARY_PATH="$root/runtime/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+else
+    renderer=$(command -v quickshell || command -v qs)
+fi
+# Several outputs can request the same wallpaper together. Serialize cold
+# inference to bound memory, and let the engine reuse its cached result.
+maps=$(OMP_NUM_THREADS=2 timeout 115s flock --close "$XDG_RUNTIME_DIR/wallfx-model.lock" "$engine" elige "$new") ||
+    maps="contagio $(timeout 8s "$engine" spread)"
+read -r kind field line <<<"$maps"
+[[ -r "$field" && -r "$line" ]] || exit 1
+
+export WALLFX_NATIVE=1 WALLFX_OUTPUT="$output" WALLFX_OLD="$old" WALLFX_NEW="$new"
+export WALLFX_KIND="$kind" WALLFX_FIELD="$field" WALLFX_LINE="$line" WALLFX_DURATION="$duration"
+export WALLFX_SETTLE=60 QT_QPA_PLATFORM=wayland
+exec timeout 15s "$renderer" -p "$root/shell.qml"

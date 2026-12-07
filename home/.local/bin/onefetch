@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# Turns off the brand RGB: onefetch uses the ANSI indices that pywal controls.
-exec /usr/bin/onefetch --true-color never "$@"

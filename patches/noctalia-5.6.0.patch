@@ -1,0 +1,213 @@
+diff --git a/src/config/config_types.h b/src/config/config_types.h
+index 0c97f04..88b60c5 100644
+--- a/src/config/config_types.h
++++ b/src/config/config_types.h
+@@ -535,6 +535,7 @@ enum class WallpaperTransition : std::uint8_t {
+   Golden = 9,
+   Melt = 10,
+   Crt = 11,
++  WallFx = 12,
+ };
+ 
+ enum class LockscreenTransition : std::uint8_t {
+@@ -1038,6 +1039,7 @@ constexpr EnumOption<WallpaperTransition> kWallpaperTransitions[] = {
+     {WallpaperTransition::Pixel, "pixel", "settings.options.wallpaper.transition.pixel"},
+     {WallpaperTransition::Stripes, "stripes", "settings.options.wallpaper.transition.stripes"},
+     {WallpaperTransition::Vortex, "vortex", "settings.options.wallpaper.transition.vortex"},
++    {WallpaperTransition::WallFx, "wallfx", "settings.options.wallpaper.transition.wallfx"},
+     {WallpaperTransition::Wipe, "wipe", "settings.options.wallpaper.transition.wipe"},
+     {WallpaperTransition::Zoom, "zoom", "settings.options.wallpaper.transition.zoom"},
+ };
+diff --git a/src/shell/settings/settings_registry_appearance.cpp b/src/shell/settings/settings_registry_appearance.cpp
+index 8e72cd3..bfe88ab 100644
+--- a/src/shell/settings/settings_registry_appearance.cpp
++++ b/src/shell/settings/settings_registry_appearance.cpp
+@@ -417,7 +417,8 @@ namespace settings::registry {
+       MultiSelectSetting transitions;
+       transitions.options.reserve(std::size(kWallpaperTransitions));
+       for (const auto& opt : kWallpaperTransitions) {
+-        transitions.options.push_back(SelectOption{std::string(opt.key), tr(opt.labelKey)});
++        const auto label = opt.key == "wallfx" ? std::string("WallFX") : tr(opt.labelKey);
++        transitions.options.push_back(SelectOption{std::string(opt.key), label});
+       }
+       transitions.selectedValues.reserve(cfg.wallpaper.transitions.size());
+       for (const auto& t : cfg.wallpaper.transitions) {
+diff --git a/src/shell/wallpaper/wallpaper.cpp b/src/shell/wallpaper/wallpaper.cpp
+index 4d35882..7b479a8 100644
+--- a/src/shell/wallpaper/wallpaper.cpp
++++ b/src/shell/wallpaper/wallpaper.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "compositors/compositor_detect.h"
+ #include "config/config_service.h"
++#include "core/deferred_call.h"
+ #include "core/log.h"
+ #include "core/random.h"
+ #include "cursor-shape-v1-client-protocol.h"
+@@ -29,6 +30,7 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
+ #include <filesystem>
+ #include <nlohmann/json.hpp>
+ #include <optional>
+@@ -120,6 +122,7 @@ namespace {
+       params.angle = randomFloat(0.0F, 360.0F);
+       break;
+     case WallpaperTransition::Crt:
++    case WallpaperTransition::WallFx:
+     case WallpaperTransition::Fade:
+     default:
+       break;
+@@ -531,6 +534,8 @@ std::vector<WallpaperChange> Wallpaper::onStateChange() {
+       continue;
+     }
+ 
++    cancelWallfxForPath(*inst, newPath);
++
+     if (newPath.empty()) {
+       if (!inst->currentPath.empty()
+           || !inst->currentImage.empty()
+@@ -1359,6 +1364,7 @@ void Wallpaper::refreshTextureCoverage(WallpaperInstance& instance) {
+ // ── Wallpaper loading & transitions ──────────────────────────────────────────
+ 
+ void Wallpaper::loadWallpaper(WallpaperInstance& instance, const std::string& path) {
++  cancelWallfxForPath(instance, path);
+   // Nothing to do if we're already at (or heading toward) this wallpaper.
+   if (!instance.transitioning && path == instance.currentPath) {
+     cancelLoading(instance);
+@@ -1482,6 +1488,77 @@ Wallpaper::redirectActiveTransition(WallpaperInstance& instance, const std::stri
+   return TransitionRedirect::Redirected;
+ }
+ 
++void Wallpaper::cancelWallfxForPath(WallpaperInstance& instance, const std::string& path) {
++  if (!instance.wallfxCancel || path == (instance.transitioning ? instance.pendingPath : instance.currentPath)) {
++    return;
++  }
++  std::exchange(instance.wallfxCancel, {})->store(true);
++  if (instance.transitioning) {
++    discardPendingWallpaper(instance);
++    instance.transitioning = false;
++    updateRendererState(instance);
++  }
++}
++
++bool Wallpaper::startWallfx(WallpaperInstance& instance) {
++  const auto& config = m_config->config().wallpaper;
++  const char* home = std::getenv("HOME");
++  if (home == nullptr || config.fillMode != WallpaperFillMode::Crop || config.transitionDurationMs < 300.0F
++      || instance.currentPath.empty() || instance.currentSourceKind != WallpaperSourceKind::Image
++      || instance.nextSourceKind != WallpaperSourceKind::Image) {
++    return false;
++  }
++
++  const auto cancel = std::make_shared<std::atomic<bool>>(false);
++  auto* inst = &instance;
++  // Process callbacks run on a worker. The cancellation flag outlives the
++  // output and prevents queued callbacks from dereferencing an old instance.
++  const auto dispatch = [this, inst, cancel](bool ready) {
++    DeferredCall::callLater([this, inst, cancel, ready] {
++      if (cancel->load() || inst->wallfxCancel != cancel) {
++        return;
++      }
++      if (ready) {
++        finishTransition(*inst);
++      } else {
++        inst->wallfxCancel.reset();
++        if (inst->transitioning) {
++          kLog.warn("WallFX did not present a frame on {}; using fade", inst->connectorName);
++          startTransitionAnimation(*inst, 0.0F, WallpaperTransitionDirection::Forward);
++        }
++      }
++    });
++  };
++  auto output = std::make_shared<std::string>();
++  auto handoff = [output, dispatch](std::string_view chunk) {
++    if (*output == "WALLFX_HANDOFF") {
++      return;
++    }
++    output->append(chunk);
++    if (output->find("WALLFX_HANDOFF") != std::string::npos) {
++      *output = "WALLFX_HANDOFF";
++      dispatch(true);
++    } else if (output->size() > 128) {
++      output->erase(0, output->size() - 128);
++    }
++  };
++
++  const auto helper = std::filesystem::path(home) / ".local/bin/wallfx-noctalia";
++  if (!process::runAsync(
++          {helper.string(), instance.connectorName, instance.currentPath, instance.pendingPath,
++           std::to_string(static_cast<int>(config.transitionDurationMs))},
++          {.stdOut = handoff, .stdErr = handoff, .onExit = [dispatch](process::RunResult) { dispatch(false); }},
++          {.timeout = std::chrono::seconds(140), .maxOutputBytes = 4096, .cancel = cancel}
++      )) {
++    return false;
++  }
++
++  instance.wallfxCancel = cancel;
++  instance.transitioning = true;
++  instance.transitionDirection = WallpaperTransitionDirection::Forward;
++  return true;
++}
++
+ void Wallpaper::startTransition(WallpaperInstance& instance) {
+   const auto& wpConfig = m_config->config().wallpaper;
+ 
+@@ -1514,8 +1591,11 @@ void Wallpaper::startTransition(WallpaperInstance& instance) {
+       m_syncedPickValid = true;
+     }
+   }
+-  instance.activeTransition = picked;
++  instance.activeTransition = picked == WallpaperTransition::WallFx ? WallpaperTransition::Fade : picked;
+   instance.transitionParams = params;
++  if (picked == WallpaperTransition::WallFx && startWallfx(instance)) {
++    return;
++  }
+   startTransitionAnimation(instance, 0.0F, WallpaperTransitionDirection::Forward);
+ }
+ 
+diff --git a/src/shell/wallpaper/wallpaper.h b/src/shell/wallpaper/wallpaper.h
+index 3b3aec3..764563a 100644
+--- a/src/shell/wallpaper/wallpaper.h
++++ b/src/shell/wallpaper/wallpaper.h
+@@ -127,6 +127,8 @@ private:
+   // Re-targets every leased image of the instance after an output or fill mode change.
+   void refreshTextureCoverage(WallpaperInstance& instance);
+   TransitionRedirect redirectActiveTransition(WallpaperInstance& instance, const std::string& path);
++  void cancelWallfxForPath(WallpaperInstance& instance, const std::string& path);
++  bool startWallfx(WallpaperInstance& instance);
+   void startTransition(WallpaperInstance& instance);
+   void startTransitionAnimation(WallpaperInstance& instance, float fromTime, WallpaperTransitionDirection direction);
+   void finishTransition(WallpaperInstance& instance);
+diff --git a/src/shell/wallpaper/wallpaper_instance.h b/src/shell/wallpaper/wallpaper_instance.h
+index 3f30b02..f3cf74f 100644
+--- a/src/shell/wallpaper/wallpaper_instance.h
++++ b/src/shell/wallpaper/wallpaper_instance.h
+@@ -9,6 +9,7 @@
+ #include "shell/render/wallpaper_types.h"
+ #include "shell/wayland/layer_surface.h"
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <memory>
+ #include <string>
+@@ -48,10 +49,17 @@ struct WallpaperInstance {
+   std::string loadingPath;
+ 
+   // Transition state
++  std::shared_ptr<std::atomic<bool>> wallfxCancel;
+   float transitionTime = 0.0F;
+   bool transitioning = false;
+   WallpaperTransitionDirection transitionDirection = WallpaperTransitionDirection::Forward;
+   AnimationManager::Id transitionAnimId = 0;
+   WallpaperTransition activeTransition = WallpaperTransition::Fade;
+   TransitionParams transitionParams;
++
++  ~WallpaperInstance() {
++    if (wallfxCancel) {
++      wallfxCancel->store(true);
++    }
++  }
+ };
