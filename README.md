@@ -7,7 +7,7 @@ Pocket WallFX runs the wallpaper transitions from Diego Malagrida’s Pocket Dot
 - For images with a clear foreground, BiRefNet produces a subject mask locally. WallFX turns it into maps for tracing the outline, filling it inward, and revealing the background outward. The cache keys include the image’s resolved path, size, and modification time. Both positive and negative results are cached.
 - For images without a clear subject, WallFX draws pixel colonies using arrival-time maps generated from random seeds and noise. BiRefNet can pick out scenery too. To force colonies for a wallpaper, put its basename on a line in `~/.config/wallfx/sin-perfil`.
 - When Noctalia picks WallFX from its transition list, it keeps the old wallpaper visible while the helper prepares the maps. Quickshell draws the effect on that monitor, then signals Noctalia when the temporary layer covers the old wallpaper. Noctalia promotes its prepared image underneath and the layer disappears as the effect finishes.
-- Noctalia owns the picker, wallpaper persistence, theme colors, and wallpaper rotation. Its usual wallpaper commands select from the same transition list. If the helper cannot run, Noctalia falls back to a fade. Solid colors, non-crop fill modes, and transitions shorter than 300 ms also use a fade.
+- Noctalia owns the picker, wallpaper persistence, theme colors, and wallpaper rotation. Its usual wallpaper commands select from the same transition list. If the helper cannot run, Noctalia falls back to a fade. Solid colors and non-crop fill modes also use a fade.
 
 ## Install
 

@@ -33,7 +33,7 @@ index 8e72cd3..bfe88ab 100644
        transitions.selectedValues.reserve(cfg.wallpaper.transitions.size());
        for (const auto& t : cfg.wallpaper.transitions) {
 diff --git a/src/shell/wallpaper/wallpaper.cpp b/src/shell/wallpaper/wallpaper.cpp
-index 4d35882..7b479a8 100644
+index 4d35882..061d3ef 100644
 --- a/src/shell/wallpaper/wallpaper.cpp
 +++ b/src/shell/wallpaper/wallpaper.cpp
 @@ -2,6 +2,7 @@
@@ -96,7 +96,7 @@ index 4d35882..7b479a8 100644
 +bool Wallpaper::startWallfx(WallpaperInstance& instance) {
 +  const auto& config = m_config->config().wallpaper;
 +  const char* home = std::getenv("HOME");
-+  if (home == nullptr || config.fillMode != WallpaperFillMode::Crop || config.transitionDurationMs < 300.0F
++  if (home == nullptr || config.fillMode != WallpaperFillMode::Crop
 +      || instance.currentPath.empty() || instance.currentSourceKind != WallpaperSourceKind::Image
 +      || instance.nextSourceKind != WallpaperSourceKind::Image) {
 +    return false;
@@ -141,7 +141,7 @@ index 4d35882..7b479a8 100644
 +          {helper.string(), instance.connectorName, instance.currentPath, instance.pendingPath,
 +           std::to_string(static_cast<int>(config.transitionDurationMs))},
 +          {.stdOut = handoff, .stdErr = handoff, .onExit = [dispatch](process::RunResult) { dispatch(false); }},
-+          {.timeout = std::chrono::seconds(140), .maxOutputBytes = 4096, .cancel = cancel}
++          {.timeout = std::chrono::seconds(165), .maxOutputBytes = 4096, .cancel = cancel}
 +      )) {
 +    return false;
 +  }

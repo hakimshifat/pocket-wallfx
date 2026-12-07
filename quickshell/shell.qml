@@ -12,6 +12,7 @@ Scope {
     readonly property bool outline: Quickshell.env("WALLFX_KIND") === "perfil"
     readonly property bool nativeHandoff: Quickshell.env("WALLFX_NATIVE") === "1"
     readonly property int nativeDuration: Number(Quickshell.env("WALLFX_DURATION")) || 1500
+    readonly property int handoffFade: nativeHandoff ? Math.min(130, Math.round(nativeDuration * 0.2)) : 130
     readonly property bool preview: Quickshell.env("WALLFX_PREVIEW") === "1"
     readonly property real seed: Math.random() * 100
     property real progress: 0
@@ -54,7 +55,7 @@ Scope {
     NumberAnimation {
         id: fadeIn
         target: root; property: "alpha"; from: 0; to: 1
-        duration: 130; easing.type: Easing.OutQuad
+        duration: root.handoffFade; easing.type: Easing.OutQuad
         onFinished: {
             if (root.nativeHandoff) {
                 // Noctalia promotes its prepared wallpaper once this opaque layer covers it.
@@ -70,7 +71,7 @@ Scope {
     NumberAnimation {
         id: fadeOut
         target: root; property: "alpha"; from: 1; to: 0
-        duration: 130; easing.type: Easing.OutQuad
+        duration: root.handoffFade; easing.type: Easing.OutQuad
         onFinished: Qt.quit()
     }
 
