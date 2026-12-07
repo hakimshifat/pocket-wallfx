@@ -18,12 +18,12 @@ else
 fi
 # Several outputs can request the same wallpaper together. Serialize cold
 # inference to bound memory, and let the engine reuse its cached result.
-maps=$(OMP_NUM_THREADS=2 timeout 115s flock --close "$XDG_RUNTIME_DIR/wallfx-model.lock" "$engine" elige "$new") ||
-    maps="contagio $(timeout 8s "$engine" spread)"
+maps=$(OMP_NUM_THREADS=2 timeout --foreground 115s flock --close "$XDG_RUNTIME_DIR/wallfx-model.lock" "$engine" elige "$new") ||
+    maps="contagio $(timeout --foreground 8s "$engine" spread)"
 read -r kind field line <<<"$maps"
 [[ -r "$field" && -r "$line" ]] || exit 1
 
 export WALLFX_NATIVE=1 WALLFX_OUTPUT="$output" WALLFX_OLD="$old" WALLFX_NEW="$new"
 export WALLFX_KIND="$kind" WALLFX_FIELD="$field" WALLFX_LINE="$line" WALLFX_DURATION="$duration"
 export WALLFX_SETTLE=60 QT_QPA_PLATFORM=wayland
-exec timeout 35s "$renderer" -p "$root/shell.qml"
+exec timeout --foreground 35s "$renderer" -p "$root/shell.qml"

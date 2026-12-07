@@ -38,7 +38,19 @@ layer-rule {
 
 In Noctalia Settings, open **Wallpaper**, then **Transitions**, and select **WallFX**. The equivalent TOML setting is `transition = ["wallfx"]` in the `[wallpaper]` table. Keep other transition names in the array to mix them in.
 
-On Fedora 45 with Niri, the tested wallpaper directory is `~/Pictures/wall`. **Alt+W** runs Noctalia’s random wallpaper command, **Super+Shift+W** opens its wallpaper picker, and the existing `paper-no-wall` helper continues to choose per-workspace wallpapers through Noctalia.
+## Fedora 45 and Niri setup
+
+With Fedora’s Noctalia v5.6.0 RPM installed for its runtime libraries and assets, build only the patched executable and install it in your home directory.
+
+```bash
+meson setup build -Dtests=disabled -Dprefix=/usr
+ninja -C build noctalia
+install -m 755 build/noctalia ~/.local/bin/noctalia-wallfx
+```
+
+Point Niri’s Noctalia startup entry at the absolute path of that executable. Its `/usr` build prefix lets it read Fedora’s existing assets and use the packaged PAM helper. To go back to Fedora’s executable, remove `wallfx` from the transition list and point the startup entry at `/usr/bin/noctalia`.
+
+On this setup, the wallpaper directory is `~/Pictures/wall`. **Alt+W** runs Noctalia’s random wallpaper command, **Super+Shift+W** opens its wallpaper picker, and the existing `paper-no-wall` helper chooses per-workspace wallpapers through Noctalia.
 
 ## License and provenance
 
